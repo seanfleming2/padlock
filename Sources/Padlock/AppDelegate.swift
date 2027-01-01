@@ -102,8 +102,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                                                     .foregroundColor: NSColor.labelColor, .paragraphStyle: centered]
         let credits = NSMutableAttributedString(string: "Created by Sean Fleming\n", attributes: style)
-        credits.append(NSAttributedString(string: "github.com/seanfleming2/padlock",
-                                          attributes: style.merging([.link: URL(string: "https://github.com/seanfleming2/padlock")!]) { $1 }))
+        func link(_ title: String, _ address: String) {
+            credits.append(NSAttributedString(string: title, attributes: style.merging([.link: URL(string: address)!]) { $1 }))
+        }
+        link("github.com/seanfleming2/padlock", "https://github.com/seanfleming2/padlock")
+        credits.append(NSAttributedString(string: "\n", attributes: style))
+        link("Donate with PayPal", "https://paypal.me/paysean1")
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }

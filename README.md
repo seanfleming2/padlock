@@ -82,6 +82,8 @@ swift test --parallel
 
 [Sean Fleming](https://github.com/seanfleming2)
 
+Padlock is free. If it's useful to you, you can [donate with PayPal](https://paypal.me/paysean1).
+
 ## License
 
 [MIT](LICENSE)
