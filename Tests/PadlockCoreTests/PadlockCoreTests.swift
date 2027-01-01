@@ -261,6 +261,23 @@ final class PadlockCoreTests: XCTestCase {
         try LockedFolder.close(mount)
     }
 
+    // MARK: Auto-lock
+
+    /// Padlock is in the background when the screen locks, and macOS holds messages back from background apps.
+    func testScreenLockIsNoticedInTheBackground() {
+        let center = DistributedNotificationCenter.default()
+        let locked = expectation(description: "lock noticed"), unlocked = expectation(description: "unlock noticed")
+        let id = UUID().uuidString
+        let watcher = ScreenLockWatcher(lockName: "padlock.lock.\(id)", unlockName: "padlock.unlock.\(id)",
+                                        onLock: { locked.fulfill() }, onUnlock: { unlocked.fulfill() })
+        center.suspended = true
+        defer { center.suspended = false }
+        center.post(name: .init("padlock.lock.\(id)"), object: nil)
+        center.post(name: .init("padlock.unlock.\(id)"), object: nil)
+        wait(for: [locked, unlocked], timeout: 5)
+        withExtendedLifetime(watcher) {}
+    }
+
     // MARK: Key storage on the security chip
 
     func testKeyStoreRoundTrip() async throws {

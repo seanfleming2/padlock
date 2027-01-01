@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
     var fingerprintOnly: Bool { store.fingerprintOnly ?? UserDefaults.standard.bool(forKey: "fingerprintOnly") }
     private var statusItem: NSStatusItem!
     private var window: NSWindow?
-    @Published private(set) var openFolders: [OpenFolder] = [] { didSet { updateIcon() } }
+    @Published private(set) var openFolders: [OpenFolder] = [] { didSet { updateIcon(); updateStayAwake() } }
     @Published private(set) var busy = false
     @Published var iconPlace = IconPlace(rawValue: UserDefaults.standard.string(forKey: "iconPlace") ?? "") ?? .both {
         didSet {
@@ -38,7 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         set { UserDefaults.standard.set(newValue, forKey: "knownFiles") }
     }
     var hasKey: Bool { store.exists }
-    private var screenLocked = false
+    private var screenLock: ScreenLockWatcher?
+    /// Held while a folder is open, so macOS doesn't slow down the auto-lock timer.
+    private var stayAwake: NSObjectProtocol?
     private var poweringOff = false
     private var warnedThisTime = false
     private var timer: Timer?
@@ -63,10 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
         workspace.addObserver(self, selector: #selector(diskClosed), name: NSWorkspace.didUnmountNotification, object: nil)
         workspace.addObserver(self, selector: #selector(goingToSleep), name: NSWorkspace.willSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(goingToPowerOff), name: NSWorkspace.willPowerOffNotification, object: nil)
-        let system = DistributedNotificationCenter.default()
-        system.addObserver(self, selector: #selector(screenDidLock), name: .init("com.apple.screenIsLocked"), object: nil)
-        system.addObserver(self, selector: #selector(screenDidUnlock), name: .init("com.apple.screenIsUnlocked"), object: nil)
-        timer = .scheduledTimer(timeInterval: 15, target: self, selector: #selector(checkAutoLock), userInfo: nil, repeats: true)
+        screenLock = ScreenLockWatcher(
+            onLock: { [weak self] in MainActor.assumeIsolated { _ = self?.closeAll(asking: false) } },
+            onUnlock: { [weak self] in MainActor.assumeIsolated { self?.warnIfLeftOpen() } })
+        let timer = Timer(timeInterval: 15, target: self, selector: #selector(checkAutoLock), userInfo: nil, repeats: true)
+        // "Common" keeps it running while one of Padlock's own dialogs is open.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
 
         // Opening a locked file or using the right-click menu also starts Padlock. No window for those.
         if notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == true { showWindow() }
@@ -335,14 +340,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Observ
 
     @objc private func goingToSleep() { closeAll(asking: false) }
     @objc private func goingToPowerOff() { poweringOff = true }
-    @objc private func screenDidLock() { screenLocked = true; checkAutoLock() }
-    @objc private func screenDidUnlock() {
-        screenLocked = false
-        warnIfLeftOpen()
+
+    private func updateStayAwake() {
+        if openFolders.isEmpty {
+            stayAwake.map(ProcessInfo.processInfo.endActivity)
+            stayAwake = nil
+        } else if stayAwake == nil {
+            stayAwake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Auto-locking open folders")
+        }
     }
 
     @objc private func checkAutoLock() {
-        guard !openFolders.isEmpty, !busy else { return }
+        guard !openFolders.isEmpty else { return }
+        let screenLocked = ScreenLockWatcher.isLocked
         let anyInput = CGEventType(rawValue: ~0)!
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
         guard screenLocked || idle >= Self.idleLimit else { warnedThisTime = false; return }
